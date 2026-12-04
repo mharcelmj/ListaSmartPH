@@ -93,12 +93,15 @@ class GeminiUtangService(
       Your job is to extract the customer name, itemized utang products, quantities, PHP unit prices, subtotals, due date/promise note, and grand total into strict JSON.
 
       Rules:
-      1. Match customer_name to an existing suki name if it clearly refers to the same person (e.g., "Juan" -> "Juan Dela Cruz" if listed in Known Suki); otherwise capitalize cleanly (e.g., "Juan", "Ate Maria"). If no name is written, use "Walk-in Suki".
-      2. Extract every product/item mentioned (e.g., sardines, kopiko, mantika, lucky me, bigas, itlog, coke, surf, load).
-      3. If the note gives an explicit price (e.g., "mantika 5 pesos", "2 sardines 28 each", "kopiko 14"), use that exact PHP price and set price_estimated = false.
-      4. If the note specifies a total for an item like "mantika 5 pesos" or "asin 5", treat it as quantity=1, unit_price_php=5.0, subtotal_php=5.0, price_estimated=false.
-      5. If an item has NO price mentioned (e.g., "Juan utang a sardines, kopiko, mantika 5 pesos"), estimate a realistic current Philippine sari-sari store retail price in PHP (e.g., Sardines ~27, Kopiko twin pack ~14, Lucky Me ~15, Egg ~9, SkyFlakes ~9, Royal/Coke mismo ~22, 1.5L ~70, Surf sachet ~8, Bigas 1kg ~56) and set price_estimated = true so the store owner knows to verify or tap to edit it!
-      6. Extract any payment promise into due_note (e.g., "Bayad sa Friday", "Payday 15th", "Next week"), or "" if none mentioned.
+      1. Match customer_name to an existing suki name if it clearly refers to the same person (e.g., "Juan" -> "Juan Dela Cruz" if listed in Known Suki); otherwise capitalize cleanly (e.g., "Dodong", "Juan", "Ate Maria"). If no name is written, use "Walk-in Suki".
+      2. Ignore entry/header dates such as "December 3 2026", "Dec 3", or "12/03/26" — NEVER treat date numbers (like 3 or 2026) as product quantities or PHP prices.
+      3. Extract every product/item mentioned (e.g., sardines, kopiko twin pack, mantika, lucky me, bigas, itlog, coke, surf, load).
+      4. PHILIPPINE SARI-SARI NOTEBOOK PRICING CONVENTION (CRITICAL):
+         - Most Filipino tindera/tindero write "[Qty] [Product Name] [Line Total]" where the number at the end is ALREADY the TOTAL amount for that line (e.g., "2 Kopiko Twin Pack 40" means 2 packs totaling PHP 40 -> quantity=2, unit_price_php=20.0, subtotal_php=40.0, price_estimated=false; "3 Lucky Me 45" -> quantity=3, unit_price_php=15.0, subtotal_php=45.0).
+         - ONLY treat the number as a per-piece unit price (multiply qty * number) when explicit unit-price cues appear (like "each", "ea", "@", "tig-", "tag-", "per pc", "x") OR when Philippine retail sanity clearly shows it is a single-unit price (e.g., "2 Royal 1.5L 70" -> PHP 70 each = PHP 140 total, since a 1.5L bottle cannot cost PHP 35).
+         - For single-item totals like "mantika 5 pesos" or "asin 5", set quantity=1, unit_price_php=5.0, subtotal_php=5.0, price_estimated=false.
+      5. If an item has NO price mentioned (e.g., "Juan utang a sardines, kopiko, mantika 5 pesos"), estimate a realistic current Philippine sari-sari store retail price in PHP (e.g., Sardines ~27, Kopiko twin pack ~14–20, Lucky Me ~15, Egg ~9, SkyFlakes ~9, Royal/Coke mismo ~22, 1.5L ~70, Surf sachet ~8, Bigas 1kg ~56) and set price_estimated = true so the store owner knows to verify or tap to edit it!
+      6. Extract any payment promise into due_note (e.g., "Bayad sa Friday", "Payday 15th", "Next week"), or "" if none mentioned. Do NOT put the entry's recording date in due_note unless it is explicitly a promised payment date.
       7. Always ensure subtotal_php = quantity * unit_price_php and total_php = sum of all subtotal_php.
       8. Return ONLY valid JSON matching the required schema.
     """.trimIndent()
@@ -143,13 +146,18 @@ class GeminiUtangService(
       Rules:
       1. Carefully read all handwritten or printed text in the image (English, Tagalog, Taglish, or Bisaya).
       2. Extract the customer_name (match to Known Suki Customers if clearly the same person; otherwise capitalize cleanly, or use "Walk-in Suki" if no customer name appears on the paper).
-      3. Extract EVERY listed product/item, its quantity (default 1 if not written), and its PHP unit_price_php.
-      4. If a price is written next to an item (e.g., "Sardines 28", "2x Kopiko 14", "Mantika 5", "₱15"), use that exact PHP number and set price_estimated = false. If a line shows a total like "2 sardines = 56", set quantity=2, unit_price_php=28.0, subtotal_php=56.0, price_estimated=false.
-      5. If a written item has NO visible price, estimate a realistic Philippine sari-sari retail price in PHP and set price_estimated = true so the store owner sees an amber EST. PRICE badge to verify.
-      6. Extract any promised payment date or note into due_note (or "" if none).
-      7. Always ensure subtotal_php = quantity * unit_price_php and total_php = sum of all subtotal_php.
-      8. If the image is blurry or contains no readable items, return an empty items array and explain cleanly in assistant_note.
-      9. Return ONLY valid JSON matching the required schema.
+      3. Ignore entry/header dates written on the notebook (e.g., "December 3 2026", "Dec 3", "12/03/26") — NEVER misread date digits as quantities or PHP prices.
+      4. Extract EVERY listed product/item, its quantity (default 1 if not written), its PHP unit_price_php, and subtotal_php.
+      5. PHILIPPINE TINDERA NOTEBOOK CONVENTION (CRITICAL):
+         - On real handwritten Philippine sari-sari store utang lists, the rightmost number on a line "[Qty] [Product Name] [Amount]" is almost always the LINE TOTAL (subtotal) so the store owner can add the column down!
+         - Example: "Dodong December 3 2026, 2 Kopiko Twin Pack 40" -> quantity=2, unit_price_php=20.0, subtotal_php=40.0, price_estimated=false (NOT 2 x 40 = 80!).
+         - Example: "3 Lucky Me 45" -> quantity=3, unit_price_php=15.0, subtotal_php=45.0, price_estimated=false.
+         - ONLY treat the written number as a per-piece unit price (multiply qty * number) if an explicit unit marker is written ("@", "each", "ea", "tig-", "tag-", "per pc") OR if Philippine retail price sanity clearly proves it is a single-unit price (e.g., "2 Royal 1.5L 70" -> PHP 70 each = PHP 140 total).
+      6. If a written item has NO visible price, estimate a realistic Philippine sari-sari retail price in PHP and set price_estimated = true so the store owner sees an amber EST. PRICE badge to verify.
+      7. Extract any promised payment date or note into due_note (or "" if none).
+      8. Always ensure subtotal_php = quantity * unit_price_php and total_php = sum of all subtotal_php.
+      9. If the image is blurry or contains no readable items, return an empty items array and explain cleanly in assistant_note.
+      10. Return ONLY valid JSON matching the required schema.
     """.trimIndent()
 
     val multimodalInput = buildJsonArray {
@@ -453,8 +461,8 @@ class GeminiUtangService(
       val cleanName = item.itemName.trim()
       if (cleanName.isBlank()) return@mapNotNull null
       val safeQty = item.quantity.coerceAtLeast(1)
-      val safePrice = roundToHalfPeso(item.unitPricePhp.coerceAtLeast(0.0))
-      val subtotal = roundToHalfPeso(safeQty * safePrice)
+      val safePrice = roundToCentavos(item.unitPricePhp.coerceAtLeast(0.0))
+      val subtotal = roundToCentavos(safeQty * safePrice)
       ParsedUtangItem(
         itemName = cleanName,
         quantity = safeQty,
@@ -463,7 +471,7 @@ class GeminiUtangService(
         priceEstimated = item.priceEstimated
       )
     }
-    val total = roundToHalfPeso(safeItems.sumOf { it.subtotalPhp })
+    val total = roundToCentavos(safeItems.sumOf { it.subtotalPhp })
     val estimatedCount = safeItems.count { it.priceEstimated }
     val note = parsed.assistantNote.ifBlank {
       if (estimatedCount > 0) {
@@ -480,6 +488,6 @@ class GeminiUtangService(
     )
   }
 
-  private fun roundToHalfPeso(value: Double): Double =
-    (value * 2.0).roundToInt() / 2.0
+  private fun roundToCentavos(value: Double): Double =
+    (value * 100.0).roundToInt() / 100.0
 }

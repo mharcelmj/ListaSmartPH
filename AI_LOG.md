@@ -57,6 +57,10 @@
 * **Issue Caught:** Critical product review revealed that typing items into a manual form was already fast without AI, making text-only parsing feel optional.
 * **Fix Applied:** Upgraded **Add Utang** into a **Track B (Computer Vision) + Track C** hybrid by adding **Scan Handwritten *Lista*** (Camera via `FileProvider` + Android Photo Picker + `ExifInterface` orientation fix + `<= 1280px` JPEG 80% compression → Gemini Multimodal Vision JSON extraction) and **Hands-Free Voice-to-Utang** (`RecognizerIntent` → Gemini Parser), giving Gemini an irreplaceable role that regular Android code cannot replicate.
 
+### Fix 8 — Philippine *Tindera* Line-Total Convention & Date Filtering (Real Paper Utang Field Test)
+* **Issue Caught:** Testing on an actual handwritten *sari-sari* store *utang* notebook revealed that Filipino store owners write `[Qty] [Product] [Line Total]` (e.g., `"Dodong December 3 2026, 2 Kopiko Twin Pack 40"` where ₱40 is already the total for 2 packs at ₱20 each). Our initial prompt treated trailing numbers as unit prices unless `=` appeared, which doubled the charge (`2 × 40 = ₱80`).
+* **Fix Applied:** Updated both the Vision and Text/Voice system instructions in `GeminiUtangService.kt` (plus `OfflineDemoUtangEngine.kt` and unit tests) to default `[Qty] [Product] [Amount]` to line total (`unit_price = amount / qty`) unless explicit unit cues (`each`, `@`, `tig-`) appear, and to ignore header date numbers (`December 3 2026`).
+
 ---
 
 ## 3. Automated Verification & Pre-Defense Device Checklist

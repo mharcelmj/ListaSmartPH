@@ -34,6 +34,23 @@ class OfflineDemoUtangEngineTest {
   }
 
   @Test
+  fun parsesFilipinoTinderaLineTotalFormatWithHeaderDate() {
+    val result = engine.parseLocalDemo(
+      rawNote = "Dodong December 3 2026, 2 Kopiko Twin Pack 40",
+      knownCustomers = emptyList()
+    )
+
+    assertEquals("Dodong", result.customerName)
+    assertEquals(1, result.items.size)
+    val kopiko = result.items.first()
+    assertEquals(2, kopiko.quantity)
+    assertEquals(20.0, kopiko.unitPricePhp, 0.01)
+    assertEquals(40.0, kopiko.subtotalPhp, 0.01)
+    assertFalse(kopiko.priceEstimated)
+    assertEquals(40.0, result.totalPhp, 0.01)
+  }
+
+  @Test
   fun parsesMultipleQuantitiesAndExactPrices() {
     val result = engine.parseLocalDemo(
       rawNote = "Ate Maria kuha 2 lucky me 15 each, 3 itlog 9 each",

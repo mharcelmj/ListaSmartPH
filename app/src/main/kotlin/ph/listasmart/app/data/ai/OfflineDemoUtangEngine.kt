@@ -48,18 +48,35 @@ class OfflineDemoUtangEngine {
   fun parseLocalDemo(rawNote: String, knownCustomers: List<String>): ParsedUtangResponse {
     val clean = rawNote.trim()
     val triggerRegex = Regex("""(?i)^([A-Za-z.\s]{2,32}?)\s+(?:utang|kuha|nag-utang|nagutang|palista|lista|borrowed|owes|got)\b[:,\s]*(.+)$""")
-    val match = triggerRegex.find(clean)
+    val dateHeaderRegex = Regex("""(?i)^([A-Za-z.\s]{2,32}?)\s+(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{2,4})?|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)[:,\s]+(.+)$""")
 
-    val rawCustomer = match?.groupValues?.get(1)?.trim().orEmpty()
-    val bodyPart = match?.groupValues?.get(2)?.trim() ?: clean
+    val triggerMatch = triggerRegex.find(clean)
+    val dateHeaderMatch = if (triggerMatch == null) dateHeaderRegex.find(clean) else null
+
+    val rawCustomer = when {
+      triggerMatch != null -> triggerMatch.groupValues[1].trim()
+      dateHeaderMatch != null -> dateHeaderMatch.groupValues[1].trim()
+      else -> ""
+    }
+    val bodyPart = when {
+      triggerMatch != null -> triggerMatch.groupValues[2].trim()
+      dateHeaderMatch != null -> dateHeaderMatch.groupValues[2].trim()
+      else -> clean
+    }
 
     val matchedCustomer = resolveCustomerName(rawCustomer, knownCustomers)
 
+    // Strip any standalone inline date segments so date digits aren't misread as prices
+    val dateStripped = bodyPart.replace(
+      Regex("""(?i)\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{2,4})?\b"""),
+      ""
+    ).trim(' ', ',')
+
     // Extract optional due note (e.g., "bayad sa Friday", "payday", "next week")
     val dueRegex = Regex("""(?i),?\s*((?:bayad|pay|due|ig|sa)\s+(?:sa\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|payday|katapusan|sweldo|kinsenas|tomorrow|ugma|bukas|next week)[^,]*)""")
-    val dueMatch = dueRegex.find(bodyPart)
+    val dueMatch = dueRegex.find(dateStripped)
     val dueNote = dueMatch?.groupValues?.get(1)?.trim().orEmpty()
-    val itemsText = if (dueMatch != null) bodyPart.removeRange(dueMatch.range).trim(' ', ',') else bodyPart
+    val itemsText = if (dueMatch != null) dateStripped.removeRange(dueMatch.range).trim(' ', ',') else dateStripped
 
     val chunks = itemsText
       .split(Regex("""(?i),|\band\b|\bat\b|\bug\b|\n|;"""))
@@ -81,7 +98,7 @@ class OfflineDemoUtangEngine {
       parsedItems
     }
 
-    val total = roundToHalfPeso(finalItems.sumOf { it.subtotalPhp })
+    val total = roundToCentavos(finalItems.sumOf { it.subtotalPhp })
     val estCount = finalItems.count { it.priceEstimated }
 
     return ParsedUtangResponse(
@@ -111,15 +128,19 @@ class OfflineDemoUtangEngine {
       working = m.groupValues[2].trim()
     }
 
-    // Explicit price e.g., "5 pesos", "28 each", "₱14", "15"
-    var explicitPrice: Double? = null
-    val pesoRegex = Regex("""(?i)(?:₱|php|p)?\s*(\d+(?:\.\d{1,2})?)\s*(?:pesos?|php|each|ea|isa|tag)?\s*$""")
+    // Explicit price e.g., "5 pesos", "28 each", "@20", "40"
+    var explicitAmount: Double? = null
+    var isExplicitUnitPrice = false
+    val pesoRegex = Regex("""(?i)(@|tig-?|tag-?)?\s*(?:₱|php|p)?\s*(\d+(?:\.\d{1,2})?)\s*(?:pesos?|php)?\s*(each|ea|isa|per\s*pc)?\s*$""")
     val priceMatch = pesoRegex.find(working)
     if (priceMatch != null) {
-      val candidatePrice = priceMatch.groupValues[1].toDoubleOrNull()
-      val withoutPrice = working.removeRange(priceMatch.range).trim(' ', '-', '@')
+      val candidatePrice = priceMatch.groupValues[2].toDoubleOrNull()
+      val hasPrefixUnitCue = priceMatch.groupValues[1].isNotBlank()
+      val hasSuffixUnitCue = priceMatch.groupValues[3].isNotBlank()
+      val withoutPrice = working.removeRange(priceMatch.range).trim(' ', '-', '@', '=')
       if (candidatePrice != null && withoutPrice.isNotBlank()) {
-        explicitPrice = candidatePrice
+        explicitAmount = candidatePrice
+        isExplicitUnitPrice = hasPrefixUnitCue || hasSuffixUnitCue
         working = withoutPrice
       }
     }
@@ -134,16 +155,25 @@ class OfflineDemoUtangEngine {
       }
       .ifBlank { catalogMatch?.value?.first ?: "Item" }
 
-    val (unitPrice, estimated) = when {
-      explicitPrice != null -> roundToHalfPeso(explicitPrice) to false
+    // Philippine sari-sari convention: "[Qty] [Product] [Amount]" defaults to LINE TOTAL
+    // unless explicit unit-price markers ("each", "@", "tig-") are present.
+    val (unitPrice, subtotal, estimated) = when {
+      explicitAmount != null && (qty == 1 || isExplicitUnitPrice) -> {
+        val u = roundToCentavos(explicitAmount)
+        Triple(u, roundToCentavos(qty * u), false)
+      }
+      explicitAmount != null -> {
+        val totalLine = roundToCentavos(explicitAmount)
+        val derivedUnit = roundToCentavos(totalLine / qty)
+        Triple(derivedUnit, totalLine, false)
+      }
       catalogMatch != null -> {
         val base = if (lower.contains("1.5")) 70.0 else catalogMatch.value.second
-        base to true
+        Triple(base, roundToCentavos(qty * base), true)
       }
-      else -> 15.0 to true
+      else -> Triple(15.0, roundToCentavos(qty * 15.0), true)
     }
 
-    val subtotal = roundToHalfPeso(qty * unitPrice)
     return ParsedUtangItem(
       itemName = displayName,
       quantity = qty,
@@ -210,6 +240,6 @@ class OfflineDemoUtangEngine {
     )
   }
 
-  private fun roundToHalfPeso(value: Double): Double =
-    (value * 2.0).roundToInt() / 2.0
+  private fun roundToCentavos(value: Double): Double =
+    (value * 100.0).roundToInt() / 100.0
 }

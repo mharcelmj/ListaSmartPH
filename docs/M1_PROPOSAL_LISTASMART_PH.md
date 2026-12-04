@@ -1,6 +1,6 @@
 # M1 Project Proposal Brief — ListaSmart PH
 **Course:** ITMSD 1 Final Project (4-Week Individual Sprint, Weeks 15–18)  
-**Student Name:** ___________________________ | **Section:** ___________  
+**Student Name:** Lolo, Leandro Alexis S. | **Section:** IT3F  
 **App Name:** ListaSmart PH — AI Utang & Suki Tracker  
 **Selected AI Track:** Hybrid — **Track B: Computer Vision (Handwritten Lista Scan)** + **Track C: Embedded Process AI (Voice/Note Parser & Polite SMS Reminders)**
 
